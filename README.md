@@ -1,5 +1,8 @@
 # Stack Overflow Developer Survey 2026 — Interactive Dashboard
 
+- **Code:** https://github.com/abdoradi/StackOverflow-Analysis
+- **Live app:** https://stackoverflow-analysis-iti.streamlit.app/
+
 A clean, modern Streamlit dashboard for exploring the Stack Overflow Developer Survey 2026 across six analytical sections:
 
 1. **01 — Developer Overview**: Geography, employment, roles, work setting, education, age, coding experience, and organisation size.
