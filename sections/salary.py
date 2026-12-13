@@ -20,7 +20,11 @@ import plotly.graph_objects as go
 import pandas as pd
 
 from utils.data import to_numeric, has_col, load_yearly_comparison
-from utils.charts import style_fig, PRIMARY, SECONDARY, DANGER
+from utils.charts import style_fig, fix_hbar_labels, PRIMARY, SECONDARY, DANGER
+
+MIN_N_ROLE = 30           # a role needs at least this many respondents (in the selected currency) to be ranked
+TOP_BOTTOM_K = 3
+TOP_COLOR, BOTTOM_COLOR = "#0F766E", "#BE123C"   # green / red; both pass 4.5:1 against white
 from utils.ui import page_header, kpi_row, insight, divider, col_missing
 
 
@@ -149,32 +153,58 @@ def show_salary(df: pd.DataFrame):
     # ── Salary by role ────────────────────────────────────────────────────────
     if has_col(df, "Role"):
         st.subheader("Compensation by role")
+        # `work` is already built from the sidebar-filtered df, so the ranking updates with the filters.
         role_comp = work[["Role", "_comp"]].dropna()
-        if not role_comp.empty:
-            # Only show roles with enough data
-            top_roles = role_comp["Role"].value_counts()[
-                lambda s: s >= 20
-            ].index
-            role_comp = role_comp[role_comp["Role"].isin(top_roles)]
-            if not role_comp.empty:
-                # Sort by median
-                order = (
-                    role_comp.groupby("Role")["_comp"]
-                    .median()
-                    .sort_values(ascending=False)
-                    .index.tolist()
-                )
-                fig = px.box(
-                    role_comp,
-                    x="Role",
-                    y="_comp",
-                    color_discrete_sequence=[PRIMARY],
-                    category_orders={"Role": order},
-                    labels={"Role": "Role", "_comp": f"Compensation ({selected_currency})"},
-                )
-                style_fig(fig, "Compensation distribution by role (min. 20 responses per role)", height=430)
-                fig.update_layout(xaxis_tickangle=-28)
-                st.plotly_chart(fig, use_container_width=True)
+        role_stats = (
+            role_comp.groupby("Role")["_comp"]
+            .agg(median="median", count="count")
+            .reset_index()
+        )
+        n_roles_all = len(role_stats)
+        role_stats = role_stats[role_stats["count"] >= MIN_N_ROLE].sort_values("median", ascending=False)
+        if len(role_stats) < 2:
+            st.info(
+                f"Not enough data: fewer than 2 roles have at least {MIN_N_ROLE} respondents "
+                f"in {selected_currency} for the current filters."
+            )
+        else:
+            k = min(TOP_BOTTOM_K, len(role_stats) // 2)
+            top_lbl, bot_lbl = f"Top {k}", f"Bottom {k}"
+            shown = pd.concat([
+                role_stats.head(k).assign(Group=top_lbl),
+                role_stats.tail(k).assign(Group=bot_lbl),
+            ]).sort_values("median")  # ascending: Plotly draws the first bar at the bottom
+            fig = px.bar(
+                shown,
+                x="median",
+                y="Role",
+                color="Group",
+                orientation="h",
+                color_discrete_map={top_lbl: TOP_COLOR, bot_lbl: BOTTOM_COLOR},
+                category_orders={"Group": [top_lbl, bot_lbl]},
+                hover_data=["count"],
+                labels={"median": f"Median compensation ({selected_currency})"},
+            )
+            fig.update_traces(
+                marker_line_width=0,
+                hovertemplate="<b>%{y}</b><br>Median: %{x:,.0f}<br>n = %{customdata[0]:,}<extra>%{fullData.name}</extra>",
+            )
+            style_fig(
+                fig,
+                f"Top {k} / Bottom {k} roles by median compensation — {selected_currency}",
+                height=420,
+            )
+            fix_hbar_labels(fig, order=shown["Role"].tolist(), value_fmt=",.0f", title_wrap=120)
+            fig.update_layout(
+                legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="right", x=1, title_text=""),
+                margin=dict(t=fig.layout.margin.t + 24),  # headroom: legend sits between title and plot
+            )
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption(
+                f"Roles ranked by median compensation after the sidebar filters. Only roles with at least "
+                f"{MIN_N_ROLE} respondents in {selected_currency} are ranked "
+                f"({n_roles_all - len(role_stats)} of {n_roles_all} roles excluded for small samples)."
+            )
 
     divider()
 
@@ -248,6 +278,7 @@ def show_salary(df: pd.DataFrame):
                 labels={"median": f"Median ({selected_currency})", "count": "n"},
             )
             style_fig(fig, f"Top 25 countries by median compensation — {selected_currency}", height=max(400, len(country_stats) * 24 + 60))
+            fix_hbar_labels(fig)
             st.plotly_chart(fig, use_container_width=True)
         else:
             st.info("Not enough data for country comparison in this currency.")
