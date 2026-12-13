@@ -118,11 +118,14 @@ def show_learning(df: pd.DataFrame):
             so_yrs = df["SOYears"].dropna().astype(str).value_counts()
             # Natural order
             yr_order = [
-                "Less than 1 year", "1 to 2 years", "3 to 5 years",
-                "6 to 10 years", "11 to 15 years", "16 to 20 years",
-                "Over 20 years",
+                "Less than one year", "Between 1 and 3 years", "Between 3 and 5 years",
+                "Between 5 and 10 years", "Between 10 and 15 years",
+                "More than 15 years, or since Stack Overflow started in 2008",
+                "I don't use Stack Overflow",
             ]
-            so_yrs = so_yrs.reindex([y for y in yr_order if y in so_yrs.index]).dropna()
+            # keep any answer not in the list (at the end) so the chart can never silently go empty
+            ordered = [y for y in yr_order if y in so_yrs.index]
+            so_yrs = so_yrs.reindex(ordered + [y for y in so_yrs.index if y not in ordered])
             st.plotly_chart(
                 donut(so_yrs, f"How long have you used Stack Overflow? (n={so_yrs.sum():,})"),
                 use_container_width=True,

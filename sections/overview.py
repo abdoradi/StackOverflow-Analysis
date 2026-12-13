@@ -12,7 +12,10 @@ import plotly.express as px
 import pandas as pd
 
 from utils.data import count_multi, to_numeric, has_col, load_yearly_comparison
-from utils.charts import hbar, donut, style_fig, COLORS, PRIMARY, SECONDARY
+from utils.charts import (
+    hbar, donut, treemap, fix_hbar_labels, style_fig,
+    WORK_SETTING_SHORT, WORK_SETTING_COLORS, COLORS, PRIMARY, SECONDARY,
+)
 from utils.ui import page_header, kpi_row, insight, divider, col_missing
 
 
@@ -202,7 +205,18 @@ def show_overview(df: pd.DataFrame):
         st.subheader("Work setting")
         if has_col(df, "WorkSetting"):
             ws_counts = df["WorkSetting"].dropna().astype(str).value_counts()
-            st.plotly_chart(donut(ws_counts, f"Remote / hybrid / on-site (n={ws_counts.sum():,})"), use_container_width=True)
+            if ws_counts.empty:
+                st.info("No work-setting responses in the current selection.")
+            else:
+                st.plotly_chart(
+                    treemap(
+                        ws_counts,
+                        f"Remote / hybrid / on-site (n={ws_counts.sum():,})",
+                        short_labels=WORK_SETTING_SHORT,
+                        color_map=WORK_SETTING_COLORS,
+                    ),
+                    use_container_width=True,
+                )
         else:
             col_missing("WorkSetting")
 
@@ -248,15 +262,19 @@ def show_overview(df: pd.DataFrame):
             age_counts = age_counts.reindex(
                 [a for a in age_order if a in age_counts.index]
             ).dropna()
-            fig = px.bar(
-                x=age_counts.values,
-                y=age_counts.index,
-                orientation="h",
-                color_discrete_sequence=[PRIMARY],
-                labels={"x": "Responses", "y": ""},
-            )
-            style_fig(fig, f"Age distribution (n={age_counts.sum():,})", height=360)
-            st.plotly_chart(fig, use_container_width=True)
+            if age_counts.empty:
+                st.info("No age responses in the current selection.")
+            else:
+                fig = px.bar(
+                    x=age_counts.values,
+                    y=age_counts.index,
+                    orientation="h",
+                    color_discrete_sequence=[PRIMARY],
+                    labels={"x": "Responses", "y": ""},
+                )
+                style_fig(fig, f"Age distribution (n={age_counts.sum():,})", height=360)
+                fix_hbar_labels(fig)
+                st.plotly_chart(fig, use_container_width=True)
         else:
             col_missing("Age")
 
@@ -321,12 +339,15 @@ def show_overview(df: pd.DataFrame):
             org_counts.index
             .str.replace("Just me - I am a freelancer, sole proprietor, etc.", "Solo / Freelancer", regex=False)
         )
-        fig = px.bar(
-            x=org_counts.index,
-            y=org_counts.values,
-            color_discrete_sequence=[SECONDARY],
-            labels={"x": "Organisation size", "y": "Responses"},
-        )
-        style_fig(fig, f"Organisation size breakdown (n={org_counts.sum():,})", height=360)
-        fig.update_layout(xaxis_tickangle=-25)
-        st.plotly_chart(fig, use_container_width=True)
+        if org_counts.empty:
+            st.info("No organisation-size responses in the current selection.")
+        else:
+            fig = px.bar(
+                x=org_counts.index,
+                y=org_counts.values,
+                color_discrete_sequence=[SECONDARY],
+                labels={"x": "Organisation size", "y": "Responses"},
+            )
+            style_fig(fig, f"Organisation size breakdown (n={org_counts.sum():,})", height=360)
+            fig.update_layout(xaxis_tickangle=-25)
+            st.plotly_chart(fig, use_container_width=True)

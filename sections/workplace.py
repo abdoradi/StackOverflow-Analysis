@@ -10,11 +10,64 @@ Question: What makes developers satisfied at work?
 
 import streamlit as st
 import plotly.express as px
+import plotly.graph_objects as go
 import pandas as pd
 
 from utils.data import to_numeric, has_col
-from utils.charts import hbar, donut, style_fig, PRIMARY, SECONDARY
+from utils.charts import hbar, donut, style_fig, fix_hbar_labels, WORK_SETTING_SHORT, PRIMARY, SECONDARY
 from utils.ui import page_header, kpi_row, insight, divider, col_missing
+
+# Job-satisfaction bands on the 0–10 JobSat scale (same bands as the score histogram above)
+SAT_BANDS = [  # (label, colour, text colour)
+    ("Satisfied (7–10)", "#0F766E", "#FFFFFF"),
+    ("Neutral (4–6)", "#F59E0B", "#0F172A"),
+    ("Dissatisfied (0–3)", "#BE123C", "#FFFFFF"),
+]
+MIN_N_SAT = 100  # a work-setting group with fewer respondents is flagged as a small sample
+
+
+def _satisfaction_by_setting(df: pd.DataFrame) -> pd.DataFrame:
+    """Per work setting: n, mean, and the share of respondents in each satisfaction band."""
+    cross = df[["JobSat", "WorkSetting"]].copy()
+    cross["JobSat"] = to_numeric(cross["JobSat"])
+    cross = cross.dropna()
+    if cross.empty:
+        return pd.DataFrame()
+    stats = (
+        cross.groupby("WorkSetting")["JobSat"]
+        .agg(
+            n="count",
+            mean="mean",
+            sat=lambda s: (s >= 7).mean() * 100,
+            neu=lambda s: ((s >= 4) & (s < 7)).mean() * 100,
+            dis=lambda s: (s < 4).mean() * 100,
+        )
+        .reset_index()
+    )
+    stats["short"] = stats["WorkSetting"].map(lambda w: WORK_SETTING_SHORT.get(w, w))
+    stats["small"] = stats["n"] < MIN_N_SAT
+    return stats.sort_values("sat", ascending=False).reset_index(drop=True)
+
+
+def _satisfaction_headline(stats: pd.DataFrame) -> str:
+    """One-sentence takeaway computed from the data (small-sample groups are never named)."""
+    ok = stats[~stats["small"]]
+    if len(ok) == 0:
+        return f"Too few responses to compare work settings (every group has fewer than {MIN_N_SAT})."
+    if len(ok) == 1:
+        r = ok.iloc[0]
+        return f"Only {r['short']} has enough responses to report: {r['sat']:.0f}% rate their job 7–10 (n={r['n']:,})."
+    best, worst = ok.iloc[0], ok.iloc[-1]
+    gap = best["sat"] - worst["sat"]
+    if gap < 2:
+        return (
+            f"Job satisfaction is about the same in every work setting: "
+            f"{worst['sat']:.0f}–{best['sat']:.0f}% rate their job 7–10."
+        )
+    return (
+        f"{best['short']} is the most satisfying work setting: {best['sat']:.0f}% rate their job 7–10, "
+        f"{gap:.0f} points above {worst['short']} ({worst['sat']:.0f}%)."
+    )
 
 
 def show_workplace(df: pd.DataFrame):
@@ -56,15 +109,18 @@ def show_workplace(df: pd.DataFrame):
                 "#E11D48" if s <= 3 else ("#F59E0B" if s <= 6 else "#0D9488")
                 for s in sat_counts.index
             ]
-            fig = px.bar(
-                x=sat_counts.index.astype(str),
-                y=sat_counts.values,
-                labels={"x": "Satisfaction score (0 = lowest, 10 = highest)", "y": "Responses"},
-            )
-            fig.update_traces(marker_color=bar_colors, hovertemplate="Score %{x}: <b>%{y:,}</b><extra></extra>")
-            style_fig(fig, f"Job satisfaction distribution (n={len(sat_num):,})", height=350)
-            fig.update_layout(showlegend=False)
-            st.plotly_chart(fig, use_container_width=True)
+            if sat_counts.empty:
+                st.info("No job-satisfaction responses in the current selection.")
+            else:
+                fig = px.bar(
+                    x=sat_counts.index.astype(str),
+                    y=sat_counts.values,
+                    labels={"x": "Satisfaction score (0 = lowest, 10 = highest)", "y": "Responses"},
+                )
+                fig.update_traces(marker_color=bar_colors, hovertemplate="Score %{x}: <b>%{y:,}</b><extra></extra>")
+                style_fig(fig, f"Job satisfaction distribution (n={len(sat_num):,})", height=350)
+                fig.update_layout(showlegend=False)
+                st.plotly_chart(fig, use_container_width=True)
         else:
             col_missing("JobSat")
 
@@ -159,30 +215,64 @@ def show_workplace(df: pd.DataFrame):
     # ── Satisfaction by work setting ──────────────────────────────────────────
     if has_col(df, "JobSat") and has_col(df, "WorkSetting"):
         st.subheader("Job satisfaction by work setting")
-        cross = df[["JobSat", "WorkSetting"]].copy()
-        cross["JobSat"] = to_numeric(cross["JobSat"])
-        cross = cross.dropna()
-        if not cross.empty:
-            stats = (
-                cross.groupby("WorkSetting")["JobSat"]
-                .agg(
-                    mean="mean",
-                    pct_high=lambda s: (s >= 7).mean() * 100,
-                    count="count",
-                )
-                .reset_index()
-                .sort_values("pct_high", ascending=False)
+        stats = _satisfaction_by_setting(df)
+        if stats.empty:
+            st.info("No job-satisfaction responses with a work setting in the current selection.")
+        else:
+            overall = (
+                to_numeric(df.loc[df["WorkSetting"].notna(), "JobSat"]).dropna().ge(7).mean() * 100
             )
-            fig = px.bar(
-                stats,
-                x="WorkSetting",
-                y="pct_high",
-                hover_data={"count": True, "mean": ":.2f", "pct_high": ":.1f"},
-                color_discrete_sequence=[SECONDARY],
-                labels={"pct_high": "% scoring 7–10", "WorkSetting": "Work setting", "count": "n"},
+            insight(_satisfaction_headline(stats))
+
+            # y-axis label carries n and the small-sample flag; highest satisfaction ends up on top
+            stats["label"] = [
+                f"{r.short} (n={r.n:,})" + (" ⚠ small sample" if r.small else "")
+                for r in stats.itertuples()
+            ]
+            plot_df = stats.sort_values("sat", ascending=True)
+            fig = go.Figure()
+            for (name, colour, text_colour), col in zip(SAT_BANDS, ["sat", "neu", "dis"]):
+                vals = plot_df[col].tolist()
+                fig.add_trace(go.Bar(
+                    name=name,
+                    orientation="h",
+                    x=vals,
+                    y=plot_df["label"].tolist(),
+                    marker=dict(color=colour, opacity=[0.45 if s else 1 for s in plot_df["small"]]),
+                    text=[f"{v:.0f}%" if v >= 5 else "" for v in vals],
+                    textposition="inside",
+                    insidetextanchor="middle",
+                    textfont=dict(size=13, color=text_colour),
+                    customdata=list(zip(plot_df["WorkSetting"], plot_df["n"], plot_df["mean"])),
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b><br>" + name + ": <b>%{x:.1f}%</b><br>"
+                        "n = %{customdata[1]:,} · mean score %{customdata[2]:.1f}/10<extra></extra>"
+                    ),
+                ))
+            # dashed reference: share satisfied among all respondents with a work setting
+            fig.add_vline(x=overall, line_dash="dash", line_color="#0F172A", line_width=2)
+            fig.add_trace(go.Scatter(
+                x=[None], y=[None], mode="lines",
+                line=dict(color="#0F172A", dash="dash", width=2),
+                name=f"All: {overall:.0f}% satisfied",
+            ))
+            style_fig(fig, "Satisfaction bands by work setting", height=420)
+            fig.update_layout(barmode="stack", uniformtext=dict(minsize=12, mode="show"))
+            fix_hbar_labels(fig, value_fmt=None, order=plot_df["label"].tolist(), wrap=24, shorten=False)
+            fig.update_xaxes(
+                range=[0, 100], tickvals=[0, 25, 50, 75, 100],
+                ticktext=["0%", "25%", "50%", "75%", "100%"], showgrid=False, title_text="",
             )
-            style_fig(fig, "Share of developers with high job satisfaction (7–10) by work setting", height=360)
+            fig.update_layout(
+                legend=dict(orientation="h", yanchor="top", y=-0.16, xanchor="left", x=0, title_text=""),
+                margin=dict(b=fig.layout.margin.b + 40),  # room for the legend under the axis
+            )
             st.plotly_chart(fig, use_container_width=True)
+            st.caption(
+                "Satisfied = 7–10, neutral = 4–6, dissatisfied = 0–3 on the 0–10 job-satisfaction scale. "
+                f"Settings are sorted by % satisfied. ⚠ / faded bars = fewer than {MIN_N_SAT} responses "
+                "(read with caution; never used in the headline)."
+            )
 
     divider()
 

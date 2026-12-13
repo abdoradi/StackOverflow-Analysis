@@ -280,8 +280,9 @@ def show_ai_revolution(df: pd.DataFrame):
         st.subheader("Organisation's AI approach")
         if has_col(df, "AITry"):
             approach = df["AITry"].dropna().astype(str).value_counts()
+            # Long answers don't fit a donut legend (they ran off the chart), so use wrapped horizontal bars.
             st.plotly_chart(
-                donut(approach, f"How organisations approach AI (n={approach.sum():,})"),
+                hbar(approach, f"How organisations approach AI (n={approach.sum():,})", top_n=8, color="#0D9488"),
                 use_container_width=True,
             )
         else:
